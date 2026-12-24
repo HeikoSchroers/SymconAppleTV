@@ -15,27 +15,27 @@ use SymconAppleTV\Discovery;
  * Steht Symcon in einem anderen Netz als das Apple TV, muss ein
  * mDNS-Reflektor die Anfrage durchreichen (z. B. UniFi "Multicast DNS").
  */
-class AppleTVConfigurator extends IPSModule
+class AppleTVConfigurator extends IPSModuleStrict
 {
     private const GERAET = '{87420B13-61AC-46AB-8AE8-911160F32543}';
 
-    public function Create()
+    public function Create(): void
     {
         parent::Create();
         $this->RegisterPropertyInteger('SearchTime', 2);
     }
 
-    public function ApplyChanges()
+    public function ApplyChanges(): void
     {
         parent::ApplyChanges();
         $this->SetStatus(IS_ACTIVE);
     }
 
-    public function GetConfigurationForm()
+    public function GetConfigurationForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true);
         $form['actions'][0]['values'] = $this->eintraege();
-        return json_encode($form);
+        return (string) json_encode($form);
     }
 
     // ===================== Oeffentliche Funktionen =====================
