@@ -21,7 +21,7 @@ Das Modul kann:
 
 ## Voraussetzungen
 
-- IP-Symcon ab 8.0, getestet mit 9.0 auf einer SymBox
+- IP-Symcon ab 9.1 (bis Modulversion 1.1: ab 8.0)
 - PHP-Erweiterungen **sodium**, **gmp** und **sockets** (bei Symcon dabei)
 - Apple TV HD oder 4K, getestet mit einem Apple TV 4K
 
@@ -50,6 +50,23 @@ auch von Hand eintragen.
 DHCP-Wechsel, sucht die Instanz das Apple TV über den Gerätenamen per mDNS.
 Die neue Adresse merkt sie sich bis zum nächsten Übernehmen und zeigt sie im
 Formular an. Eine feste Adresse im Router ist trotzdem besser.
+
+### Umstieg auf Version 1.2
+
+Version 1.2 baut auf `IPSModuleStrict` und den Darstellungen von IP-Symcon
+9.1 auf. Instanz, Kopplung, App-Liste, Variablen, Idents und Funktionen
+bleiben; neu koppeln ist nicht nötig. Was sich ändert:
+
+- Die App-Schalter haben jetzt ein Fernseher-Icon. Der frühere Name „Tv“ war
+  ungültig, deshalb blieb die Stelle leer.
+- Das Modul ändert die Eigenschaften der Instanz nicht mehr selbst. Kommt
+  eine App dazu, steht sie sofort in der Liste **App-Schalter** und bekommt
+  ihren Schalter. Ist das Formular dabei offen, zeigt die Konsole die Liste
+  als ungespeicherte Änderung an; übernehmen oder verwerfen ist beides
+  richtig, solange man keine Haken gesetzt hat.
+- Fremde Skripte können die Variablen der Instanz nicht mehr beschreiben
+  (`SetValue` von außen scheitert). Lesen geht wie bisher, schalten über
+  `RequestAction` und die Funktionen unten.
 
 ## Kopplung
 
@@ -121,7 +138,7 @@ Die Funktionen liefern `true` bzw. den Wert bei Erfolg. Bei einem Fehler
 melden sie eine Warnung und liefern `false` bzw. 0. Jeder Aufruf baut eine
 eigene Verbindung auf und dauert etwa eine Sekunde.
 
-`ATV_Search($idKonfigurator)` liefert die gefundenen Apple TVs, auch ohne
+`ATVC_Search($idKonfigurator)` liefert die gefundenen Apple TVs, auch ohne
 Instanz.
 
 ## Eigenheiten

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/Companion.php';
+require_once __DIR__ . '/../libs/Darstellung.php';
 
 use SymconAppleTV\Connection;
 use SymconAppleTV\Discovery;
@@ -20,13 +21,15 @@ use SymconAppleTV\NotConfirmedException;
  * Die Kopplung braucht zwei Schritte auf derselben Verbindung (Anfrage,
  * dann PIN vom Bildschirm). Sie laeuft deshalb in einem eigenen Thread
  * (RunPairing), der bis zu 2 Minuten auf die PIN aus dem Formular wartet.
+ *
+ * Die App-Liste steht im Attribut "Apps". Die Eigenschaft "AppSwitches"
+ * haelt nur, was der Benutzer im Formular uebernommen hat (die Haken); das
+ * Modul schreibt sie nicht. Das Formular fuehrt beides zusammen
+ * (schalterListe).
  */
-class AppleTVDevice extends IPSModule
+class AppleTVDevice extends IPSModuleStrict
 {
-    // Darstellungen von IP-Symcon (/usr/share/symcon/presentations/)
-    private const P_AUFZ = '{52D9E126-D7D2-2CBB-5E62-4CF7BA7C5D82}';
-    private const P_SCHALTER = '{60AE6B26-B3E2-BDB1-A3A1-BE232940664B}';
-    private const P_WERT = '{3319437D-7CDE-699D-750A-3C6A3841FA75}';
+    use \SymconAppleTV\Darstellung;
 
     // HID-Tasten (pyatv HidCommand)
     private const HID_SLEEP = 12;
@@ -37,11 +40,11 @@ class AppleTVDevice extends IPSModule
     private const ZUSTAND = [0 => 'unbekannt', 1 => 'Ruhezustand', 2 => 'Bildschirmschoner', 3 => 'wach', 4 => 'untätig'];
 
     // Status der Instanz (form.json)
-    private const S_NICHT_GEKOPPELT = 201;
-    private const S_NICHT_ERREICHBAR = 202;
-    private const S_ABGELEHNT = 203;
+    private const S_NICHT_GEKOPPELT = IS_EBASE + 1;
+    private const S_NICHT_ERREICHBAR = IS_EBASE + 2;
+    private const S_ABGELEHNT = IS_EBASE + 3;
 
-    public function Create()
+    public function Create(): void
     {
         parent::Create();
 
@@ -64,7 +67,7 @@ class AppleTVDevice extends IPSModule
         $this->RegisterTimer('Update', 0, 'ATV_Update($_IPS[\'TARGET\']);');
     }
 
-    public function ApplyChanges()
+    public function ApplyChanges(): void
     {
         parent::ApplyChanges();
 
@@ -85,7 +88,7 @@ class AppleTVDevice extends IPSModule
         }
     }
 
-    public function RequestAction($Ident, $Value)
+    public function RequestAction(string $Ident, mixed $Value): void
     {
         if ($Ident === 'POWER') {
             $Value ? $this->PowerOn() : $this->PowerOff();
@@ -113,7 +116,7 @@ class AppleTVDevice extends IPSModule
         throw new Exception('Unbekannter Ident ' . $Ident);
     }
 
-    public function GetConfigurationForm()
+    public function GetConfigurationForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true);
         $info = $this->ReadAttributeString('PairingInfo');
@@ -128,7 +131,7 @@ class AppleTVDevice extends IPSModule
         $form['elements'] = $this->formularFuellen($form['elements'], [
             'AppSwitches' => ['values' => $this->schalterListe()],
         ]);
-        return json_encode($form);
+        return (string) json_encode($form);
     }
 
     // ===================== Oeffentliche Funktionen =====================
@@ -246,6 +249,7 @@ class AppleTVDevice extends IPSModule
         }
         $apps = array_filter($apps, 'is_string');
         asort($apps, SORT_NATURAL | SORT_FLAG_CASE);
+        $vorher = $this->schalterListe();
         $this->WriteAttributeInteger('AppsFetched', time());
         $neu = json_encode($apps, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if ($neu !== $this->ReadAttributeString('Apps')) {
@@ -253,16 +257,14 @@ class AppleTVDevice extends IPSModule
         }
         $this->WriteAttributeString('Apps', $neu);
 
-        // Die Liste im Formular haengt an der Eigenschaft: neue Apps dort
-        // ergaenzen, die Haken bleiben erhalten.
-        $liste = json_encode($this->schalterListe());
-        if ($liste !== $this->ReadPropertyString('AppSwitches')) {
-            IPS_SetProperty($this->InstanceID, 'AppSwitches', $liste);
-            IPS_ApplyChanges($this->InstanceID);
-        } else {
-            $this->registerVariables();
+        $this->registerVariables();
+
+        // Ein offenes Formular nachziehen, aber nur bei Aenderung: Die Konsole
+        // zeigt die Liste danach als ungespeichert an.
+        $liste = $this->schalterListe();
+        if ($liste !== $vorher) {
+            $this->UpdateFormField('AppSwitches', 'values', json_encode($liste));
         }
-        $this->ReloadForm();
         return $apps;
     }
 
@@ -366,7 +368,7 @@ class AppleTVDevice extends IPSModule
      * Ergebnis zurueck oder null bei Fehler; mit $warnen als Warnung fuer
      * den Aufrufer (Formular, Skript, Visualisierung).
      */
-    private function ausfuehren(callable $befehl, bool $warnen = true)
+    private function ausfuehren(callable $befehl, bool $warnen = true): mixed
     {
         $sperre = 'ATV_' . $this->InstanceID;
         if (!IPS_SemaphoreEnter($sperre, 15000)) {
@@ -396,7 +398,7 @@ class AppleTVDevice extends IPSModule
         }
     }
 
-    private function fehler(string $text, bool $warnen)
+    private function fehler(string $text, bool $warnen): null
     {
         $this->SendDebug('Fehler', $text, 0);
         if ($warnen) {
@@ -471,14 +473,13 @@ class AppleTVDevice extends IPSModule
 
     private function registerVariables(): void
     {
-        $this->RegisterVariableBoolean('POWER', 'Eingeschaltet', self::pSchalter('Power'), 1);
-        $this->EnableAction('POWER');
+        $this->registriereVariable('POWER', 'Eingeschaltet', VARIABLETYPE_BOOLEAN, self::pSchalter('power-off'), 1);
+        $this->MaintainAction('POWER', true);
 
-        $this->RegisterVariableInteger('STATUS', 'Zustand', self::pFest(self::ZUSTAND, 'Information'), 2);
+        $this->registriereVariable('STATUS', 'Zustand', VARIABLETYPE_INTEGER, self::pAufz(self::ZUSTAND, 'circle-info'), 2);
 
-        $optionen = ['' => '-'] + $this->apps();
-        $this->RegisterVariableString('APP', 'App', self::pAufz($optionen, 'Menu'), 3);
-        $this->EnableAction('APP');
+        $this->registriereVariable('APP', 'App', VARIABLETYPE_STRING, self::pAuswahl(['' => '-'] + $this->apps(), 'grid'), 3);
+        $this->MaintainAction('APP', true);
 
         // Schalter je App, z. B. fuer die HomeKit-Bridge. Ist eine App nicht
         // mehr installiert, wird ihr Schalter nur versteckt: Links und
@@ -491,8 +492,8 @@ class AppleTVDevice extends IPSModule
         foreach ($this->schalterSoll() as $bundle => $name) {
             $ident = self::schalterIdent($bundle);
             $soll[$ident] = true;
-            $this->RegisterVariableBoolean($ident, $name, self::pSchalter('Tv'), $pos++);
-            $this->EnableAction($ident);
+            $this->registriereVariable($ident, $name, VARIABLETYPE_BOOLEAN, self::pSchalter('tv'), $pos++);
+            $this->MaintainAction($ident, true);
             $this->verstecken($ident, !isset($apps[$bundle]), $versteckt);
         }
         $installiert = [];
@@ -523,7 +524,7 @@ class AppleTVDevice extends IPSModule
     private function verstecken(string $ident, bool $weg, array &$versteckt): void
     {
         $id = @$this->GetIDForIdent($ident);
-        if ($id <= 0) {
+        if ($id === false) {
             return;
         }
         if ($weg && !IPS_GetObject($id)['ObjectIsHidden']) {
@@ -545,8 +546,8 @@ class AppleTVDevice extends IPSModule
     private function schalterSoll(): array
     {
         $soll = $this->ReadPropertyBoolean('AllAppSwitches') ? $this->apps() : [];
-        foreach (json_decode($this->ReadPropertyString('AppSwitches'), true) ?: [] as $zeile) {
-            if (!empty($zeile['Switch']) && ($zeile['Bundle'] ?? '') !== '' && !isset($soll[$zeile['Bundle']])) {
+        foreach ($this->schalterListe() as $zeile) {
+            if ($zeile['Switch'] && !isset($soll[$zeile['Bundle']])) {
                 $soll[$zeile['Bundle']] = $zeile['Name'] ?: $zeile['Bundle'];
             }
         }
@@ -577,8 +578,12 @@ class AppleTVDevice extends IPSModule
         $haken = [];
         $namen = [];
         foreach (json_decode($this->ReadPropertyString('AppSwitches'), true) ?: [] as $zeile) {
-            $haken[$zeile['Bundle']] = !empty($zeile['Switch']);
-            $namen[$zeile['Bundle']] = $zeile['Name'];
+            $bundle = (string) ($zeile['Bundle'] ?? '');
+            if ($bundle === '') {
+                continue;
+            }
+            $haken[$bundle] = !empty($zeile['Switch']);
+            $namen[$bundle] = (string) ($zeile['Name'] ?? '');
         }
         // Angekreuzte Apps bleiben stehen, auch wenn sie nicht mehr installiert sind
         $alle = $this->apps() + array_filter($namen, fn ($b) => $haken[$b], ARRAY_FILTER_USE_KEY);
@@ -592,39 +597,6 @@ class AppleTVDevice extends IPSModule
     private static function schalterIdent(string $bundle): string
     {
         return sprintf('APP_%08x', crc32($bundle));
-    }
-
-    private static function pAufz(array $optionen, string $icon): array
-    {
-        $o = [];
-        foreach ($optionen as $wert => $text) {
-            $o[] = ['Value' => $wert, 'Caption' => $text, 'IconActive' => false, 'IconValue' => '', 'Color' => -1];
-        }
-        return ['PRESENTATION' => self::P_AUFZ, 'OPTIONS' => json_encode($o), 'ICON' => $icon, 'LAYOUT' => 0];
-    }
-
-    /**
-     * Feste Texte fuer Ganzzahlen ohne Aktion. Die Darstellung "Aufzaehlung"
-     * verlangt eine Aktion an der Variable; ohne Aktion zeigt die
-     * Kachel-Visualisierung nur die rohe Zahl. Die Darstellung "Wert" kennt
-     * fuer Ganzzahlen Intervalle mit festem Text. "App" hat eine Aktion und
-     * behaelt die Aufzaehlung.
-     */
-    private static function pFest(array $optionen, string $icon): array
-    {
-        $iv = [];
-        foreach ($optionen as $wert => $text) {
-            $iv[] = ['IntervalMinValue' => $wert, 'IntervalMaxValue' => $wert, 'ConstantActive' => true, 'ConstantValue' => $text,
-                     'ConversionFactor' => 1, 'PrefixActive' => false, 'PrefixValue' => '', 'IconActive' => false, 'IconValue' => '',
-                     'ColorActive' => false, 'ColorValue' => -1, 'ContentColorActive' => false, 'ContentColorValue' => -1,
-                     'SuffixActive' => false, 'SuffixValue' => '', 'DigitsActive' => false, 'DigitsValue' => 0];
-        }
-        return ['PRESENTATION' => self::P_WERT, 'ICON' => $icon, 'DIGITS' => 0, 'INTERVALS_ACTIVE' => true, 'INTERVALS' => json_encode($iv)];
-    }
-
-    private static function pSchalter(string $icon): array
-    {
-        return ['PRESENTATION' => self::P_SCHALTER, 'ICON_TRUE' => $icon, 'ICON_FALSE' => $icon, 'USE_ICON_FALSE' => false, 'USAGE_TYPE' => 0];
     }
 
     /** Setzt Felder in Formular-Elementen (auch verschachtelt) nach Name. */
